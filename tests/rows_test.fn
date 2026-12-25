@@ -1,6 +1,7 @@
 package rows
 
 import octets
+import reals
 import std.text
 import vec
 
@@ -83,5 +84,8 @@ test "rows grow in a chain" {
     const zero = no.AsInteger() else {
         panic("no number")
     }
+    const endless = reals.FromBits(18442240474082181120)
+    const least = Value.Real(value = endless)
+    expect(shown(least.AsText()) == "-inf")
     expect(zero == 0 && text.Equal(shown(no.AsText()), "false"))
 }
