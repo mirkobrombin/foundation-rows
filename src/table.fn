@@ -1,0 +1,202 @@
+package rows
+
+import octets
+import std.concurrent
+import std.text
+import vec
+
+// Tells what stands in a column.
+struct Column {
+    // Holds the name.
+    Name String
+    // Holds the type as the database calls it, or an empty text.
+    Type String
+
+    // Returns another one with the same contents.
+    fn Copy(self) Column {
+        copyColumn(self)
+    }
+}
+
+fn copyColumn(from Column) Column {
+    Column { Name = text.Copy(from.Name) Type = text.Copy(from.Type) }
+}
+
+// Rows with the same columns, such as the answer to a question. Rows and
+// columns count from zero. A method that takes the name of a column panics
+// when there is no such one, for that is a mistake in the program.
+@concurrent.Transferable()
+struct Table {
+    columns vec.Vec<Column>
+    cells vec.Vec<Value>
+
+    // Returns how many rows there are.
+    fn Len(self) usize {
+        if self.columns.IsEmpty() return 0
+        self.cells.Len() / self.columns.Len()
+    }
+
+    // Returns how many columns there are.
+    fn Width(self) usize {
+        self.columns.Len()
+    }
+
+    // Returns the column at a place. Panics when there is none.
+    fn Column(self, place usize) Column {
+        const out = self.columns.At(place, copyColumn) else {
+            panic("there is no such column")
+        }
+        out
+    }
+
+    // Returns the place of a column, the first one with this name.
+    fn Place(self, name String) Option<usize> {
+        var at usize = 0
+        while at < self.columns.Len() {
+            const one = self.Column(at)
+            if one.Name == name return .Some(at)
+            at += 1
+        }
+        .None
+    }
+
+    // Returns the value at a row and the place of a column. Panics when there
+    // is none.
+    fn At(self, row usize, place usize) Value {
+        if place >= self.columns.Len() {
+            panic("there is no such column")
+        }
+        const index = row * self.columns.Len() + place
+        const out = self.cells.At(index, copyValue) else {
+            panic("there is no such row")
+        }
+        out
+    }
+
+    // Returns the value at a row and a column.
+    fn Value(self, row usize, name String) Value {
+        const place = self.Place(name) else {
+            panic("there is no column " + name)
+        }
+        self.At(row, place)
+    }
+
+    // Returns a value as text, or nothing when it is `Null`.
+    fn Text(self, row usize, name String) Option<String> {
+        self.Value(row, name).AsText()
+    }
+
+    // Returns a whole number, or nothing when it is `Null` or another value.
+    fn Integer(self, row usize, name String) Option<i64> {
+        self.Value(row, name).AsInteger()
+    }
+
+    // Returns a number, or nothing when it is `Null` or another value.
+    fn Real(self, row usize, name String) Option<f64> {
+        self.Value(row, name).AsReal()
+    }
+
+    // Returns a yes or a no, or nothing when it is `Null` or another value.
+    fn Bool(self, row usize, name String) Option<bool> {
+        self.Value(row, name).AsBool()
+    }
+
+    // Returns bytes, or nothing when it is `Null` or another value.
+    fn Data(self, row usize, name String) Option<octets.Octets> {
+        self.Value(row, name).AsData()
+    }
+
+    // Returns a whole row.
+    fn Row(self, row usize) Values {
+        var out = Of()
+        var place usize = 0
+        while place < self.columns.Len() {
+            out.Push(self.At(row, place))
+            place += 1
+        }
+        out
+    }
+
+    // Adds the next value, from left to right and then to the next row.
+    fn Push(&self, $value Value) void {
+        if self.columns.IsEmpty() {
+            panic("a table without columns holds no values")
+        }
+        self.cells.Push($value)
+    }
+
+    // Adds a whole row. Panics when it does not fit the columns.
+    fn Add(&self, row Values) void {
+        if row.Len() != self.columns.Len() {
+            panic("the row does not fit the columns")
+        }
+        var place usize = 0
+        while place < row.Len() {
+            self.cells.Push(row.At(place))
+            place += 1
+        }
+    }
+
+    // Moves the rows of another table with as many columns to the end of this
+    // one.
+    fn Append(&self, $other Table) void {
+        const Table { columns cells } = other
+        if columns.Len() != self.columns.Len() {
+            panic("the tables have not as many columns")
+        }
+        if self.cells.IsEmpty() {
+            self.cells = cells
+            return
+        }
+        var rest = turned($cells)
+        while !rest.IsEmpty() {
+            const one = rest.Pop() else {
+                return
+            }
+            self.cells.Push($one)
+        }
+    }
+
+    // Returns another table with the same contents.
+    fn Copy(self) Table {
+        var out = self.Empty()
+        self.cells.Each(fn(at usize, one Value) void capture(&out) {
+            out.cells.Push(copyValue(one))
+        })
+        out
+    }
+
+    // Returns a table with the same columns and no rows.
+    fn Empty(self) Table {
+        var columns = vec.New<Column>()
+        self.columns.Each(fn(at usize, one Column) void capture(&columns) {
+            columns.Push(copyColumn(one))
+        })
+        Table { columns = columns cells = vec.New<Value>() }
+    }
+}
+
+fn turned($cells vec.Vec<Value>) vec.Vec<Value> {
+    var out = cells
+    const last = out.Len()
+    var at usize = 0
+    while at * 2 + 1 < last {
+        out.Swap(at, last - 1 - at)
+        at += 1
+    }
+    out
+}
+
+// Makes a table without rows.
+fn NewTable($columns vec.Vec<Column>) Table {
+    Table { columns = columns cells = vec.New<Value>() }
+}
+
+// Makes a table without rows from the names of its columns.
+fn Named(names [String]) Table {
+    var columns = vec.New<Column>()
+    for name in names {
+        columns.Push(Column { Name = text.Copy(name) Type = "" })
+    }
+    NewTable($columns)
+}

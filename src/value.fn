@@ -1,0 +1,187 @@
+package rows
+
+import octets
+import reals
+import std.concurrent
+import std.format
+import std.text
+import vec
+
+// Holds what stands in one field of a table.
+enum Value {
+    // Holds nothing, which is not the same as an empty text.
+    Null
+    // Holds a yes or a no.
+    Bool(value bool)
+    // Holds a whole number.
+    Integer(value i64)
+    // Holds a number with a binary fraction.
+    Real(value f64)
+    // Holds a text. Databases also give their other types so, such as times
+    // and exact decimal numbers.
+    Text(value String)
+    // Holds bytes.
+    Data(value octets.Octets)
+}
+
+methods Value {
+    // Returns another one with the same contents.
+    fn Copy(self) Value {
+        copyValue(self)
+    }
+
+    // Reports whether there is nothing.
+    fn IsNull(self) bool {
+        match self {
+            Null: true
+            _: false
+        }
+    }
+
+    // Returns the value as text, bytes in hexadecimal, or nothing for `Null`.
+    fn AsText(self) Option<String> {
+        match self {
+            Null: .None
+            Bool(value): .Some("true" if value else "false")
+            Integer(value): .Some(format.I64(value))
+            Real(value): .Some(reals.Shortest(value))
+            Text(value): .Some(text.Copy(value))
+            Data(value): .Some(value.Hex())
+        }
+    }
+
+    // Returns the value when it is a whole number. A bool is one or zero.
+    fn AsInteger(self) Option<i64> {
+        match self {
+            Integer(value): .Some(value)
+            Bool(value): .Some(oneIf(value))
+            _: .None
+        }
+    }
+
+    // Returns the value when it is a number.
+    fn AsReal(self) Option<f64> {
+        match self {
+            Real(value): .Some(value)
+            Integer(value): .Some(reals.Of(value))
+            _: .None
+        }
+    }
+
+    // Returns the value when it is a yes or a no, or a whole number: zero is
+    // no. Some databases know no other bools.
+    fn AsBool(self) Option<bool> {
+        match self {
+            Bool(value): .Some(value)
+            Integer(value): .Some(value != 0)
+            _: .None
+        }
+    }
+
+    // Returns the value when it is bytes or a text.
+    fn AsData(self) Option<octets.Octets> {
+        match self {
+            Data(value): .Some(value.Copy())
+            Text(value): .Some(octets.FromText(value))
+            _: .None
+        }
+    }
+}
+
+fn oneIf(value bool) i64 {
+    if value return 1
+    0
+}
+
+fn copyValue(from Value) Value {
+    match from {
+        Null: .Null
+        Bool(value): .Bool(value = value)
+        Integer(value): .Integer(value = value)
+        Real(value): .Real(value = value)
+        Text(value): .Text(value = text.Copy(value))
+        Data(value): .Data(value = value.Copy())
+    }
+}
+
+// Values in a row, such as those that a statement asks for. Each method
+// returns a longer row, so that they can stand in a chain:
+// `Of().Text(name).Integer(age)`.
+@concurrent.Transferable()
+struct Values {
+    list vec.Vec<Value>
+
+    // Returns how many there are.
+    fn Len(self) usize {
+        self.list.Len()
+    }
+
+    // Returns the value at a place, or `Null` when there is none.
+    fn At(self, index usize) Value {
+        const out = self.list.At(index, copyValue) else {
+            return .Null
+        }
+        out
+    }
+
+    // Looks at each one in turn.
+    fn Each(self, visit fn(usize, Value) void) void {
+        self.list.Each(visit)
+    }
+
+    // Returns another one with the same contents.
+    fn Copy(self) Values {
+        var list = vec.New<Value>()
+        self.list.Each(fn(at usize, one Value) void capture(&list) {
+            list.Push(copyValue(one))
+        })
+        Values { list = list }
+    }
+
+    // Adds a value here, for rows that are made in a loop.
+    fn Push(&self, $value Value) void {
+        self.list.Push($value)
+    }
+
+    // Returns the row with a value added.
+    fn Value(self, value Value) Values {
+        var out = self.Copy()
+        out.list.Push(copyValue(value))
+        out
+    }
+
+    // Returns the row with a text added.
+    fn Text(self, value String) Values {
+        self.Value(.Text(value = text.Copy(value)))
+    }
+
+    // Returns the row with a whole number added.
+    fn Integer(self, value i64) Values {
+        self.Value(.Integer(value = value))
+    }
+
+    // Returns the row with a number added that may have a fraction.
+    fn Real(self, value f64) Values {
+        self.Value(.Real(value = value))
+    }
+
+    // Returns the row with a yes or a no added.
+    fn Bool(self, value bool) Values {
+        self.Value(.Bool(value = value))
+    }
+
+    // Returns the row with bytes added.
+    fn Data(self, value octets.Octets) Values {
+        self.Value(.Data(value = value.Copy()))
+    }
+
+    // Returns the row with nothing added, which still takes a place.
+    fn Null(self) Values {
+        self.Value(.Null)
+    }
+}
+
+// Starts a row without values.
+fn Of() Values {
+    Values { list = vec.New<Value>() }
+}

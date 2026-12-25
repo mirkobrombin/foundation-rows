@@ -1,0 +1,87 @@
+package rows
+
+import octets
+import std.text
+import vec
+
+fn people() Table {
+    var out = Named(["id", "name", "weight", "is_in", "photo"])
+    const photo = octets.FromText("\n")
+    out.Add(Of().Integer(1).Text("Anna").Real(61.5).Bool(true).Data(photo))
+    out.Add(Of().Integer(2).Text("").Integer(70).Integer(0).Null())
+    out
+}
+
+fn shown(value Option<String>) String {
+    match value {
+        Some(words): text.Copy(words)
+        None: "none"
+    }
+}
+
+test "values are found by the names of columns" {
+    const table = people()
+    expect(table.Len() == 2 && table.Width() == 5)
+    expect(shown(table.Text(0, "name")) == "Anna")
+    expect(shown(table.Text(1, "name")) == "")
+    expect(shown(table.Text(0, "weight")) == "61.5")
+    expect(shown(table.Text(0, "photo")) == "0a")
+    expect(shown(table.Text(1, "photo")) == "none")
+    const id = table.Integer(1, "id") else {
+        panic("no number")
+    }
+    const weight = table.Real(1, "weight") else {
+        panic("no weight")
+    }
+    const isIn = table.Bool(1, "is_in") else {
+        panic("no bool")
+    }
+    expect(id == 2 && weight == 70.0 && !isIn)
+    expect(table.Integer(0, "name").IsNone())
+    expect(table.Data(1, "photo").IsNone() && table.Data(0, "id").IsNone())
+    const name = table.Data(0, "name") else {
+        panic("no bytes")
+    }
+    expect(name.Len() == 4 && table.Place("photos").IsNone())
+    expect(table.Value(1, "photo").IsNull())
+}
+
+fn textOf(table Table) String {
+    var out = ""
+    var row usize = 0
+    while row < table.Len() {
+        table.Row(row).Each(fn(at usize, one Value) void capture(&out) {
+            out += shown(one.AsText()) + " "
+        })
+        out += "| "
+        row += 1
+    }
+    out
+}
+
+test "tables are joined and copied" {
+    var all = people()
+    const same = all.Copy()
+    all.Append(all.Empty())
+    all.Append(same.Copy())
+    expect(all.Len() == 4 && same.Len() == 2)
+    expect(textOf(all) == textOf(same) + textOf(same))
+    var none = same.Empty()
+    expect(none.Len() == 0 && none.Width() == 5)
+    none.Append(same.Copy())
+    expect(textOf(none) == textOf(same))
+    expect(same.Column(1).Name == "name" && same.Column(1).Type == "")
+}
+
+test "rows grow in a chain" {
+    const row = Of().Text("a").Null()
+    const longer = row.Integer(-5)
+    expect(row.Len() == 2 && longer.Len() == 3)
+    expect(shown(longer.At(2).AsText()) == "-5" && longer.At(3).IsNull())
+    expect(NewTable(vec.New<Column>()).Len() == 0)
+    const no = Value.Bool(value = false)
+    const zero = no.AsInteger() else {
+        panic("no number")
+    }
+    expect(zero == 0 && text.Equal(shown(no.AsText()), "false"))
+}
